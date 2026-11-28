@@ -180,9 +180,7 @@ class SnapcastSmokeTest {
     fun oboePlayerStartsAndSwitchesChannelAtRuntime() {
         val bindAddress = "127.0.0.1"
         val hostId = "smoke-oboe-${UUID.randomUUID().toString().take(8)}"
-        val streamPort = findFreePort(bindAddress)
-        val controlPort = findFreePort(bindAddress)
-        val sourcePort = findFreePort(bindAddress)
+        val (streamPort, controlPort, sourcePort) = findFreePorts(bindAddress, 3)
 
         val dataDir = File(context.cacheDir, "snapserver-$hostId").apply {
             deleteRecursively()
@@ -329,9 +327,7 @@ class SnapcastSmokeTest {
         clientUriHost: String,
         hostId: String,
     ) {
-        val streamPort = findFreePort(bindAddress)
-        val controlPort = findFreePort(bindAddress)
-        val sourcePort = findFreePort(bindAddress)
+        val (streamPort, controlPort, sourcePort) = findFreePorts(bindAddress, 3)
 
         val dataDir = File(context.cacheDir, "snapserver-$hostId").apply {
             deleteRecursively()
@@ -563,10 +559,19 @@ class SnapcastSmokeTest {
         }
     }
 
-    private fun findFreePort(bindAddress: String): Int {
-        ServerSocket(0, 1, InetAddress.getByName(bindAddress)).use { socket ->
-            socket.reuseAddress = true
-            return socket.localPort
+    /**
+     * Returns [count] distinct free ports. Every socket stays open until all ports are picked:
+     * probing one port at a time let the kernel hand the same port out twice (seen on API 36:
+     * stream and source port both 39625, so snapserver failed with "Address already in use").
+     */
+    private fun findFreePorts(bindAddress: String, count: Int): List<Int> {
+        val address = InetAddress.getByName(bindAddress)
+        val sockets = ArrayList<ServerSocket>(count)
+        try {
+            repeat(count) { sockets.add(ServerSocket(0, 1, address)) }
+            return sockets.map { it.localPort }
+        } finally {
+            sockets.forEach { it.close() }
         }
     }
 
