@@ -1,144 +1,166 @@
-# About
+# lib-snapcast-android
 
-Android library module designed to integrate [Snapcast](https://github.com/badaix/snapcast) functionality into your Android applications. 
+In-process Android & JVM library wrapping [Snapcast](https://github.com/badaix/snapcast) (`snapserver` + `snapclient`) into a single 16 KB page-aligned native library (`libsnapcast_jni.so`) with a Kotlin API.
 
-This project includes the original Snapcast project [as a git submodule](./.gitmodules), compiles it using the Android NDK, and packages it.
+## Highlights
+
+- **Single in-process library (`libsnapcast_jni.so`)**: No `ProcessBuilder`, no subprocess executables, no `useLegacyPackaging = true` required, and full Android 15+ 16 KB ELF page alignment.
+- **Zero-copy PCM streaming (`JniPcmStream`)**: Feed PCM frames directly from a `ByteBuffer.allocateDirect(...)` into Snapserver's encoder without FIFOs or pipes.
+- **In-process JSON-RPC stream control (`JniStreamControl`)**: Handle `Plugin.Stream.*` requests/notifications via `StreamControlCallback` without spawning external control scripts.
+- **Transport & codec support**: `tcp://`, `ws://`, and `wss://` (OpenSSL), plus PCM, FLAC, Opus, and Ogg/Vorbis decoding.
+- **Live channel routing & 1 Hz telemetry**: Switch Oboe stereo/left/right channels at runtime via `SnapcastClient.setChannelMode()` and observe lock-free 1 Hz `SyncStats`.
 
 ## Installation
 
-### Add the Dependency
+### Option 1: GitHub Packages
 
-You can add the library to your project using either GitHub Packages or JitPack. 
+Add the repository to your project's `settings.gradle.kts` or root `build.gradle.kts`:
 
-#### Option 1: GitHub Packages repository
-
-Add the following to your project's root `build.gradle` file:
-
-```groovy
+```kotlin
 repositories {
-    ...
     maven {
         url = uri("https://maven.pkg.github.com/capullo-tech/lib-snapcast-android")
         credentials {
-            username = project.findProperty("gpr.user") ?: System.getenv("GITHUB_USERNAME")
-            password = project.findProperty("gpr.key") ?: System.getenv("GITHUB_TOKEN")
+            username = project.findProperty("gpr.user") as String? ?: System.getenv("GITHUB_USERNAME")
+            password = project.findProperty("gpr.key") as String? ?: System.getenv("GITHUB_TOKEN")
         }
-   }
+    }
 }
 ```
 
-Please refer to the Github documentation for more information on [authenticating to GitHub Packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-gradle-registry#using-a-published-package).
+Add the dependency:
 
-Add the package dependencies to your module's `build.gradle` file:
-
-```groovy
+```kotlin
 dependencies {
-    implementation 'tech.capullo:lib-snapcast-android:0.29.0'
+    implementation("tech.capullo:lib-snapcast-android:0.34.0")
 }
 ```
 
-#### Option 2: JitPack repository
+### Option 2: JitPack
 
-Add the following to your project's root `build.gradle` file:
-
-```groovy
+```kotlin
 repositories {
-    ...
-    maven {
-        url = uri("https://jitpack.io")
-   }
+    maven { url = uri("https://jitpack.io") }
 }
-```
 
-Add the package dependencies to your module's `build.gradle` file:
-
-```groovy
 dependencies {
-    implementation 'com.github.capullo-tech.lib-snapcast-android:lib-snapcast-android:main-SNAPSHOT'
+    implementation("com.github.capullo-tech.lib-snapcast-android:lib-snapcast-android:main-SNAPSHOT")
 }
 ```
-
-Build number references: https://jitpack.io/#capullo-tech/lib-snapcast-android
 
 ## Usage
 
-Both the `snapcast` and `snapserver` binaries are included in the library as [shared objects](https://developer.android.com/ndk/guides/abis#native-code-in-app-packages).
+### Running Snapclient
 
 ```kotlin
-val nativeLibraryDir = applicationContext.applicationInfo.nativeLibraryDir
+import tech.capullo.lib_snapcast_android.*
+
+SnapcastNative.configureLogging(LogLevel.INFO, "Snapcast")
+
+val clientConfig = SnapcastAndroid.createClientConfig(
+    context = applicationContext,
+    uri = "tcp://192.168.1.10:1704", // or "ws://host:1780", "wss://host:1788"
+    channelMode = ChannelMode.STEREO,
+)
+
+val client = SnapcastClient(
+    config = clientConfig,
+    listener = object : SnapcastClientListener {
+        override fun onStateChanged(state: ClientState, message: String) {
+            // DISCONNECTED, CONNECTING, CONNECTED, PLAYING, ERROR
+        }
+
+        override fun onSyncStats(stats: SyncStats) {
+            // 1 Hz lock-free sync metrics: stats.medianMs, stats.timeDiffMs, stats.dacLatencyMs
+        }
+    },
+)
+
+client.start() // Non-blocking
+
+// Switch output routing live without restarting playback:
+client.setChannelMode(ChannelMode.LEFT)
+
+// Clean shutdown:
+client.stop()
 ```
 
-You can then start either the `snapcast` or `snapserver` binary using the `ProcessBuilder` class:
+### Running Snapserver with DirectByteBuffer PCM & Stream Control
 
 ```kotlin
-// snapclient
-// man pages: https://github.com/badaix/snapcast/blob/master/client/snapclient.1
+import java.nio.ByteBuffer
+import tech.capullo.lib_snapcast_android.*
 
-val androidPlayer = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) "opensl" else "oboe"
+lateinit var server: SnapcastServer
 
-val audioManager = applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-val rate: String? = audioManager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
-val fpb: String? = audioManager.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)
+val controlCallback = object : StreamControlCallback {
+    override fun onStart(streamId: String) {
+        // Safe to call sendControlMessage() directly inside onStart:
+        server.sendControlMessage(
+            streamId,
+            """{"jsonrpc":"2.0","method":"Plugin.Stream.Ready"}""",
+        )
+    }
 
-val sampleformat = "$rate:16:*"
+    override fun onCommand(streamId: String, jsonRequest: String) {
+        // Respond to Plugin.Stream.Player.GetProperties / Control / SetProperty
+    }
+}
 
-val pb = ProcessBuilder()
-    .command(
-        "$nativeLibraryDir/libsnapclient.so",
-        "--player", androidPlayer,
-        "--sampleformat", sampleformat,
-        "<tcp|ws|wss>://<snapserver host or IP or mDNS service name>[:port]" // For example: 'tcp://192.168.1.1:1704', or 'ws://homeserver.local' or 'wss://_snapcast-https._tcp'
-    )
-    .redirectErrorStream(true)
+val serverConfig = SnapcastAndroid.createServerConfig(
+    context = applicationContext,
+    codec = "flac",
+    jniStreams = listOf(
+        JniPcmStreamConfig(
+            name = "AppAudio",
+            sampleFormat = "48000:16:2",
+            controlCallback = controlCallback,
+        ),
+    ),
+)
 
-val env = pb.environment()
-if (rate != null) env["SAMPLE_RATE"] = rate
-if (fpb != null) env["FRAMES_PER_BUFFER"] = fpb
+server = SnapcastServer(serverConfig)
+server.start()
 
-val snapclientProcess = pb.start()
+// Feed PCM audio zero-copy from a DirectByteBuffer:
+val pcmBuffer = ByteBuffer.allocateDirect(3840) // 20ms @ 48kHz 16-bit stereo
+// ... fill pcmBuffer ...
+server.writePcm("AppAudio", pcmBuffer, offset = 0, length = 3840)
 
-// manage the running process
-...
-```
-
-```kotlin
-// snapserver
-// man pages: https://github.com/badaix/snapcast/blob/master/server/snapserver.1
-
-val cacheDir = applicationContext.cacheDir
-val confFile = File(cacheDir, "snapserver.conf")
-
-val pb = ProcessBuilder()
-    .command(
-        "$nativeLibraryDir/libsnapserver.so",
-        "--config", confFile.absolutePath,
-        "--server.datadir=$cacheDir",
-        "--stream.source", "tcp://... OR pipe://... OR) // possible stream source configuration: https://github.com/badaix/snapcast#server
-    )
-    .redirectErrorStream(true)
-
-val snapserverProcess = pb.start()
-
-// manage the running process
-...
+// Clean shutdown:
+server.stop()
 ```
 
 ## Building
 
-Clone this repo with git clone --recurse-submodules or do git submodule update --init --recursive immediately after cloning to initialize the [Snapcast submodule](./.gitmodules)
-
-Run:
+Clone with submodules:
 
 ```shell
-$ ./gradlew build
+git clone --recurse-submodules https://github.com/capullo-tech/lib-snapcast-android.git
 ```
 
-For local development:
+Build the Android release AAR and unit tests:
 
 ```shell
-$ ./gradlew publishToMavenLocal
+./gradlew :lib-snapcast-android:assembleRelease :lib-snapcast-android:testReleaseUnitTest
 ```
 
-### Acknowledgements
+### Optional Gradle Properties
+
+You can customize ABIs and optional codecs/TLS at build time:
+
+```shell
+./gradlew :lib-snapcast-android:assembleRelease \
+  -PabiFilters=arm64-v8a \
+  -PbuildWithFlac=true \
+  -PbuildWithVorbis=true \
+  -PbuildWithOpus=true \
+  -PbuildWithSsl=true
+```
+
+> **Note on Ogg/Vorbis on Android:** `vorbis-1.3.7.aar` ships `libvorbis` (decoder) without `libvorbisenc` (encoder), so on Android the client supports Ogg/Vorbis decoding while the in-process server supports PCM, FLAC, and Opus encoding.
+
+## Acknowledgements
+
 - [Snapcast](https://github.com/badaix/snapcast)
 - [Snapdroid](https://github.com/badaix/snapdroid)
