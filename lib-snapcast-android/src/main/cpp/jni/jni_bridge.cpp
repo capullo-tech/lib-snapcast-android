@@ -45,6 +45,18 @@ using namespace snapcast_jni;
 
 static constexpr auto LOG_TAG = "SnapcastJNI";
 
+template <typename T>
+inline jlong ptrToHandle(T* ptr)
+{
+    return static_cast<jlong>(reinterpret_cast<uintptr_t>(ptr));
+}
+
+template <typename T>
+inline T* handleToPtr(jlong handle)
+{
+    return reinterpret_cast<T*>(static_cast<uintptr_t>(handle));
+}
+
 void configureAixLog(int min_level, const std::string& tag)
 {
     if (min_level >= 7)
@@ -480,7 +492,7 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeStartServer(
             });
         }
 
-        return reinterpret_cast<jlong>(handle.release());
+        return ptrToHandle(handle.release());
     }
     catch (const std::exception& e)
     {
@@ -496,7 +508,7 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeStopServer(JNIEnv*
     if (handlePtr == 0)
         return;
 
-    auto* handle = reinterpret_cast<ServerHandle*>(handlePtr);
+    auto* handle = handleToPtr<ServerHandle>(handlePtr);
     handle->work_guard.reset();
     handle->io_context.stop();
 
@@ -536,7 +548,7 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeWritePcmDirect(
     if (length == 0)
         return 0;
 
-    auto* handle = reinterpret_cast<ServerHandle*>(handlePtr);
+    auto* handle = handleToPtr<ServerHandle>(handlePtr);
     const std::string name = jstringToStdString(env, jStreamName);
     auto iter = handle->jni_streams.find(name);
     if (iter == handle->jni_streams.end() || !iter->second)
@@ -564,7 +576,7 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeWritePcmBytes(
     if (offset + length > arrLen)
         return -1;
 
-    auto* handle = reinterpret_cast<ServerHandle*>(handlePtr);
+    auto* handle = handleToPtr<ServerHandle>(handlePtr);
     const std::string name = jstringToStdString(env, jStreamName);
     auto iter = handle->jni_streams.find(name);
     if (iter == handle->jni_streams.end() || !iter->second)
@@ -588,7 +600,7 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeSendControlMessage
     if (handlePtr == 0)
         return JNI_FALSE;
 
-    auto* handle = reinterpret_cast<ServerHandle*>(handlePtr);
+    auto* handle = handleToPtr<ServerHandle>(handlePtr);
     const std::string name = jstringToStdString(env, jStreamName);
     auto iter = handle->controls.find(name);
     if (iter == handle->controls.end() || iter->second == nullptr)
@@ -762,7 +774,7 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeStartClient(
             }
         });
 
-        return reinterpret_cast<jlong>(handle.release());
+        return ptrToHandle(handle.release());
     }
     catch (const std::exception& e)
     {
@@ -778,7 +790,7 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeStopClient(JNIEnv*
     if (handlePtr == 0)
         return;
 
-    auto* handle = reinterpret_cast<ClientHandle*>(handlePtr);
+    auto* handle = handleToPtr<ClientHandle>(handlePtr);
     handle->work_guard.reset();
     handle->io_context.stop();
 
@@ -800,7 +812,7 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeSetChannelMode(JNI
     if (handlePtr == 0)
         return;
 
-    auto* handle = reinterpret_cast<ClientHandle*>(handlePtr);
+    auto* handle = handleToPtr<ClientHandle>(handlePtr);
     if (handle->controller)
         handle->controller->setChannelMode(static_cast<int>(mode));
 }
