@@ -145,6 +145,16 @@ Build the Android release AAR and unit tests:
 ./gradlew :lib-snapcast-android:assembleRelease :lib-snapcast-android:testReleaseUnitTest
 ```
 
+### Native Prefab Dependencies
+
+The prebuilt Android Prefab native dependencies (`openssl`, `boost`, `flac`, `ogg`, `vorbis`, `opus`, `soxr`, `oboe`) are built reproducibly in [`capullo-tech/snapcast-deps`](https://github.com/capullo-tech/snapcast-deps) and downloaded automatically (with SHA-256 verification and caching under `~/.gradle/caches/snapcast-deps/`) on the first Gradle build.
+
+To build offline or against locally built Prefab AARs, pass:
+
+```shell
+./gradlew :lib-snapcast-android:assembleRelease -PsnapcastDepsDir=/path/to/aars
+```
+
 ### Optional Gradle Properties
 
 You can customize ABIs and optional codecs/TLS at build time:
