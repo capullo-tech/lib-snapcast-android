@@ -6,8 +6,12 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# Enable section garbage collection across snapcast static libs and JNI bridge
-add_compile_options(-ffunction-sections -fdata-sections)
+# Enable size optimization and section garbage collection across snapcast static libs and JNI bridge
+add_compile_options(
+    -ffunction-sections
+    -fdata-sections
+    $<$<NOT:$<CONFIG:Debug>>:-Os>
+)
 
 set(BUILD_ANDROID_JNI ON CACHE BOOL "Build static core libraries for in-process JNI integration" FORCE)
 set(BUILD_SERVER ON CACHE BOOL "Build Snapserver" FORCE)
@@ -39,6 +43,11 @@ target_link_options(snapcast_jni PRIVATE
     "-Wl,-Bsymbolic"
     "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/jni/exports.map"
 )
+
+if(ANDROID)
+    # lld identical code folding deduplicates Boost.Beast / Boost.Asio template instantiations
+    target_link_options(snapcast_jni PRIVATE "-Wl,--icf=all")
+endif()
 
 set_target_properties(snapcast_jni PROPERTIES
     LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/jni/exports.map"
