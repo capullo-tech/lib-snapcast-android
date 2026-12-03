@@ -7,28 +7,23 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
-plugins {
-    id("maven-publish")
-}
-
 val snapcastDepsRepo = "capullo-tech/snapcast-deps"
 val snapcastDepsTag = "v1.0.0"
 
 data class PrefabDep(
-    val classifier: String,
     val fileName: String,
     val sha256: String,
 )
 
 val prefabDeps = listOf(
-    PrefabDep("boost",   "boost-1.85.0.aar",   "b91bf440b2400824758e81580b7aa289c59c9b516843633318db40f42ce972a1"),
-    PrefabDep("flac",    "flac-1.5.0.aar",     "d24dfdc64acb4da4b1216489b45756082147062dfcecd8111d21c9be8f83aaf1"),
-    PrefabDep("oboe",    "oboe-1.9.3.aar",     "0f833874ccb25cd0b4ab23eb908c1490ffb3eb761bd89aa60ff63c2f95789d22"),
-    PrefabDep("ogg",     "ogg-1.3.6.aar",      "cdb4caa68645ccf935110057c6ebe3200fd53cdf4a3968a59fd1bec203030fd4"),
-    PrefabDep("openssl", "openssl-3.5.10.aar", "d30a97ba5e6dbe8bf0a6d342b6d503ec1b93a3b9b1c5d4e1f56388193478dca7"),
-    PrefabDep("opus",    "opus-1.5.2.aar",     "7aa0c7dfed57cb1d98f67d6c4d7f49ab730507d5a98ad9158aa17585a978e4ca"),
-    PrefabDep("soxr",    "soxr-0.1.3.aar",     "154ce2b254fc3e9f3ae927c8010d5bb297b8d0d0f7ca23cee1354b331aa912c1"),
-    PrefabDep("vorbis",  "vorbis-1.3.7.aar",   "6c0f8593cb95b02727d136436fdbaffaae9dc9659a0d5073b4885810fc807902"),
+    PrefabDep("boost-1.85.0.aar",   "b91bf440b2400824758e81580b7aa289c59c9b516843633318db40f42ce972a1"),
+    PrefabDep("flac-1.5.0.aar",     "d24dfdc64acb4da4b1216489b45756082147062dfcecd8111d21c9be8f83aaf1"),
+    PrefabDep("oboe-1.9.3.aar",     "0f833874ccb25cd0b4ab23eb908c1490ffb3eb761bd89aa60ff63c2f95789d22"),
+    PrefabDep("ogg-1.3.6.aar",      "cdb4caa68645ccf935110057c6ebe3200fd53cdf4a3968a59fd1bec203030fd4"),
+    PrefabDep("openssl-3.5.10.aar", "d30a97ba5e6dbe8bf0a6d342b6d503ec1b93a3b9b1c5d4e1f56388193478dca7"),
+    PrefabDep("opus-1.5.2.aar",     "7aa0c7dfed57cb1d98f67d6c4d7f49ab730507d5a98ad9158aa17585a978e4ca"),
+    PrefabDep("soxr-0.1.3.aar",     "154ce2b254fc3e9f3ae927c8010d5bb297b8d0d0f7ca23cee1354b331aa912c1"),
+    PrefabDep("vorbis-1.3.7.aar",   "6c0f8593cb95b02727d136436fdbaffaae9dc9659a0d5073b4885810fc807902"),
 )
 
 fun sha256Hex(file: File): String {
@@ -148,35 +143,8 @@ fun resolveDep(dep: PrefabDep): File {
 
 val resolvedDeps: List<Pair<PrefabDep, File>> = prefabDeps.map { it to resolveDep(it) }
 
-// Expose all Prefab AARs on the default configuration for :lib-snapcast-android.
+// Expose all Prefab AARs on the default configuration for :lib-snapcast-android (compileOnly).
 configurations.maybeCreate("default")
 resolvedDeps.forEach { (_, aarFile) ->
     artifacts.add("default", aarFile)
-}
-
-publishing {
-    publications {
-        create<MavenPublication>("aarPublication") {
-            groupId = "tech.capullo"
-            artifactId = "snapcast-deps"
-            version = snapcastDepsTag.removePrefix("v")
-
-            resolvedDeps.forEach { (dep, aarFile) ->
-                artifact(aarFile) {
-                    extension = "aar"
-                    classifier = dep.classifier
-                }
-            }
-        }
-    }
-    repositories {
-        maven {
-            name = "GitHubPackages"
-            url = uri("https://maven.pkg.github.com/capullo-tech/lib-snapcast-android")
-            credentials {
-                username = System.getenv("GITHUB_ACTOR")
-                password = System.getenv("GITHUB_TOKEN")
-            }
-        }
-    }
 }

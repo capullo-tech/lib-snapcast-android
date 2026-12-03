@@ -78,7 +78,7 @@ android {
 
 dependencies {
 
-    implementation(project(mapOf("path" to ":snapcast-deps")))
+    compileOnly(project(":snapcast-deps"))
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

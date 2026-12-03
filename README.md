@@ -44,7 +44,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.github.capullo-tech.lib-snapcast-android:lib-snapcast-android:main-SNAPSHOT")
+    implementation("com.github.capullo-tech:lib-snapcast-android:main-SNAPSHOT")
 }
 ```
 
