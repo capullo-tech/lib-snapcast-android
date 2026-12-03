@@ -90,6 +90,7 @@ object SnapcastNative {
             frameDelta: Int,
             hardSync: Boolean,
         )
+        fun onTimeSynced(diffToServerMs: Double)
     }
 
     internal fun startServer(

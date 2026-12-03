@@ -77,6 +77,10 @@ class SnapcastClient(
                         ),
                     )
                 }
+
+                override fun onTimeSynced(diffToServerMs: Double) {
+                    listener?.onTimeSynced(diffToServerMs)
+                }
             }
 
             val handle = SnapcastNative.startClient(

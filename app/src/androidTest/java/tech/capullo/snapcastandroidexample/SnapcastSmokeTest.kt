@@ -547,6 +547,7 @@ class SnapcastSmokeTest {
         }
         val pcmOutputFile = File(dataDir, "decoded.pcm")
         val playingLatch = CountDownLatch(1)
+        val timeSyncedLatch = CountDownLatch(1)
         val nonZeroTapLatch = CountDownLatch(1)
         val observedFormat = AtomicReference<Triple<Int, Int, Int>?>(null)
         val tappedBytesAfterDisarm = java.util.concurrent.atomic.AtomicInteger(0)
@@ -589,11 +590,16 @@ class SnapcastSmokeTest {
                     override fun onStateChanged(state: ClientState, message: String) {
                         if (state == ClientState.PLAYING) playingLatch.countDown()
                     }
+
+                    override fun onTimeSynced(diffToServerMs: Double) {
+                        timeSyncedLatch.countDown()
+                    }
                 },
             ).also { activeClients.add(it) }
             client.start()
 
             assertTrue("Client did not reach PLAYING", playingLatch.await(10, TimeUnit.SECONDS))
+            assertTrue("Client did not complete initial time sync", timeSyncedLatch.await(10, TimeUnit.SECONDS))
             feederThread = startDirectBufferFeeder(server, "TapStream", stopFeeding)
 
             // Arm the PCM tap dynamically while already playing (zero restart).

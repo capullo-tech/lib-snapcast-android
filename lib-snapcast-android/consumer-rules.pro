@@ -16,10 +16,12 @@
 -keep interface tech.capullo.lib_snapcast_android.SnapcastNative$NativeClientCallback {
     void onStateChanged(int, java.lang.String);
     void onSyncStats(long, long, long, long, long, long, int, int, boolean);
+    void onTimeSynced(double);
 }
 -keep class * implements tech.capullo.lib_snapcast_android.SnapcastNative$NativeClientCallback {
     void onStateChanged(int, java.lang.String);
     void onSyncStats(long, long, long, long, long, long, int, int, boolean);
+    void onTimeSynced(double);
 }
 
 -keep interface tech.capullo.lib_snapcast_android.SnapcastPcmTapListener {

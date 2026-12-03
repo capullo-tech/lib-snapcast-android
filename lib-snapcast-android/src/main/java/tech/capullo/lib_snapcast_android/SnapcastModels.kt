@@ -264,6 +264,8 @@ data class ClientConfig(
 interface SnapcastClientListener {
     fun onStateChanged(state: ClientState, message: String) {}
     fun onSyncStats(stats: SyncStats) {}
+    /** Invoked once the initial bidirectional quick time sync round with the server completes. */
+    fun onTimeSynced(diffToServerMs: Double) {}
 }
 
 /**

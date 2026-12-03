@@ -105,6 +105,7 @@ struct ClientCallbackState
     jobject listener_ref{nullptr};
     jmethodID on_state_mid{nullptr};
     jmethodID on_stats_mid{nullptr};
+    jmethodID on_time_synced_mid{nullptr};
     jobject tap_listener_ref{nullptr};
     jmethodID on_pcm_mid{nullptr};
 };
@@ -177,6 +178,29 @@ struct ClientHandle
                             static_cast<jint>(stats.frame_delta),
                             static_cast<jboolean>(stats.hard_sync ? JNI_TRUE : JNI_FALSE));
         env.checkAndClearException("ClientHandle::notifyStats");
+        env->DeleteLocalRef(local_ref);
+    }
+
+    void notifyTimeSynced(double diff_ms) const
+    {
+        JniEnvScope env;
+        if (!env)
+            return;
+
+        jobject local_ref = nullptr;
+        jmethodID mid = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(cb_state->mutex);
+            if (cb_state->stopped || cb_state->listener_ref == nullptr || cb_state->on_time_synced_mid == nullptr)
+                return;
+            local_ref = env->NewLocalRef(cb_state->listener_ref);
+            mid = cb_state->on_time_synced_mid;
+        }
+        if (local_ref == nullptr)
+            return;
+
+        env->CallVoidMethod(local_ref, mid, static_cast<jdouble>(diff_ms));
+        env.checkAndClearException("ClientHandle::notifyTimeSynced");
         env->DeleteLocalRef(local_ref);
     }
 
@@ -788,13 +812,15 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeStartClient(
             jclass cls = env->GetObjectClass(jListener);
             jmethodID onStateMid = env->GetMethodID(cls, "onStateChanged", "(ILjava/lang/String;)V");
             jmethodID onStatsMid = env->GetMethodID(cls, "onSyncStats", "(JJJJJJIIZ)V");
+            jmethodID onTimeSyncedMid = env->GetMethodID(cls, "onTimeSynced", "(D)V");
             env->DeleteLocalRef(cls);
-            if (env->ExceptionCheck() || onStateMid == nullptr || onStatsMid == nullptr)
-                throw SnapException("NativeClientCallback is missing onStateChanged or onSyncStats method");
+            if (env->ExceptionCheck() || onStateMid == nullptr || onStatsMid == nullptr || onTimeSyncedMid == nullptr)
+                throw SnapException("NativeClientCallback is missing onStateChanged, onSyncStats, or onTimeSynced method");
 
             handle->cb_state->listener_ref = env->NewGlobalRef(jListener);
             handle->cb_state->on_state_mid = onStateMid;
             handle->cb_state->on_stats_mid = onStatsMid;
+            handle->cb_state->on_time_synced_mid = onTimeSyncedMid;
         }
 
         handle->controller = std::make_unique<Controller>(handle->io_context, settings);
@@ -805,6 +831,9 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeStartClient(
         });
         handle->controller->setStatsCallback([raw](const Stream::SyncStats& stats) {
             raw->notifyStats(stats);
+        });
+        handle->controller->setTimeSyncCallback([raw](double diff_ms) {
+            raw->notifyTimeSynced(diff_ms);
         });
 
         handle->work_guard.emplace(boost::asio::make_work_guard(handle->io_context));
