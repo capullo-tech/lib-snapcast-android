@@ -15,8 +15,29 @@ android {
         consumerProguardFiles("consumer-rules.pro")
         externalNativeBuild {
             cmake {
-                arguments += listOf("-DANDROID_STL=c++_static", "-DBUILD_SERVER=ON", "-DBUILD_TESTS=OFF")
-                cppFlags += listOf("-std=c++14")
+                fun boolProp(name: String, default: Boolean = true): String {
+                    val raw = project.findProperty(name)?.toString()?.trim()?.lowercase()
+                    val enabled = when (raw) {
+                        null, "" -> default
+                        "true", "1", "on", "yes" -> true
+                        "false", "0", "off", "no" -> false
+                        else -> default
+                    }
+                    return if (enabled) "ON" else "OFF"
+                }
+
+                arguments += listOf(
+                    "-DANDROID_STL=c++_static",
+                    "-DBUILD_ANDROID_JNI=ON",
+                    "-DBUILD_SERVER=ON",
+                    "-DBUILD_CLIENT=ON",
+                    "-DBUILD_TESTS=OFF",
+                    "-DBUILD_WITH_FLAC=${boolProp("buildWithFlac")}",
+                    "-DBUILD_WITH_VORBIS=${boolProp("buildWithVorbis")}",
+                    "-DBUILD_WITH_OPUS=${boolProp("buildWithOpus")}",
+                    "-DBUILD_WITH_SSL=${boolProp("buildWithSsl")}",
+                )
+                cppFlags += listOf("-std=c++17")
                 val configuredAbis = (project.findProperty("abiFilters") as String?)
                     ?.split(",")
                     ?.map { it.trim() }
@@ -53,16 +74,11 @@ android {
         prefab = true
     }
     ndkVersion = "25.1.8937393"
-    packaging {
-        jniLibs {
-            useLegacyPackaging = true
-        }
-    }
 }
 
 dependencies {
 
-    implementation(project(mapOf("path" to ":snapcast-deps")))
+    compileOnly(project(":snapcast-deps"))
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

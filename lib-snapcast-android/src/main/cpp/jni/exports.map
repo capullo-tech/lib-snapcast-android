@@ -1,0 +1,7 @@
+{
+    global:
+        JNI_OnLoad;
+        Java_tech_capullo_lib_1snapcast_1android_*;
+    local:
+        *;
+};
