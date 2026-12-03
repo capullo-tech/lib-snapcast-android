@@ -26,6 +26,9 @@ class SnapcastClient(
     @Volatile
     private var currentState: ClientState = ClientState.DISCONNECTED
 
+    @Volatile
+    private var pcmTapListener: SnapcastPcmTapListener? = null
+
     val isRunning: Boolean
         get() = nativeHandle != 0L && !stopping
 
@@ -74,6 +77,10 @@ class SnapcastClient(
                         ),
                     )
                 }
+
+                override fun onTimeSynced(diffToServerMs: Double) {
+                    listener?.onTimeSynced(diffToServerMs)
+                }
             }
 
             val handle = SnapcastNative.startClient(
@@ -98,6 +105,7 @@ class SnapcastClient(
             )
             check(handle != 0L) { "Failed to start SnapcastClient" }
             nativeHandle = handle
+            pcmTapListener?.let { SnapcastNative.setPcmTapListener(handle, it) }
         }
     }
 
@@ -128,6 +136,21 @@ class SnapcastClient(
             val h = nativeHandle
             if (h != 0L && !stopping) {
                 SnapcastNative.setChannelMode(h, mode.nativeValue)
+            }
+        }
+    }
+
+    /**
+     * Arms or disarms (pass `null`) a wait-free pre-volume PCM tap on this client's playback stream.
+     * Can be toggled dynamically while playing without restarting audio output.
+     */
+    fun setPcmTapListener(listener: SnapcastPcmTapListener?) {
+        pcmTapListener = listener
+        if (stopping) return
+        rwLock.read {
+            val h = nativeHandle
+            if (h != 0L && !stopping) {
+                SnapcastNative.setPcmTapListener(h, listener)
             }
         }
     }
