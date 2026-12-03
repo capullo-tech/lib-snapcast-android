@@ -12,10 +12,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import tech.capullo.lib_snapcast_android.ChannelMode
 import tech.capullo.lib_snapcast_android.ClientConfig
+import tech.capullo.lib_snapcast_android.ClientSslConfig
 import tech.capullo.lib_snapcast_android.ClientState
 import tech.capullo.lib_snapcast_android.JniPcmStreamConfig
 import tech.capullo.lib_snapcast_android.LogLevel
 import tech.capullo.lib_snapcast_android.ServerConfig
+import tech.capullo.lib_snapcast_android.ServerSslConfig
 import tech.capullo.lib_snapcast_android.SnapcastAndroid
 import tech.capullo.lib_snapcast_android.SnapcastClient
 import tech.capullo.lib_snapcast_android.SnapcastClientListener
@@ -81,6 +83,7 @@ class SnapcastSmokeTest {
         assertTrue("Expected flac encoder in $serverCodecs", serverCodecs.contains("flac"))
         assertTrue("Expected opus encoder in $serverCodecs", serverCodecs.contains("opus"))
         assertFalse("Unexpected ogg encoder on Android in $serverCodecs", serverCodecs.contains("ogg"))
+        assertTrue("Expected SSL support in native library", SnapcastNative.hasSsl())
     }
 
     @Test
@@ -305,6 +308,174 @@ class SnapcastSmokeTest {
         } finally {
             stopFeeding.set(true)
             feederThread?.join(2000)
+            dataDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun inProcessWssTlsHandshakeVerificationAndStreaming() {
+        assertTrue("Expected SSL support for wss:// test", SnapcastNative.hasSsl())
+
+        val bindAddress = "127.0.0.1"
+        val (httpsPort, controlPort) = findFreePorts(bindAddress, 2)
+        val hostId = "smoke-wss-${UUID.randomUUID().toString().take(8)}"
+        val dataDir = File(context.cacheDir, "snapserver-$hostId").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val pcmOutputFile = File(dataDir, "decoded.pcm")
+        val playingLatch = CountDownLatch(1)
+        val stopFeeding = AtomicBoolean(false)
+        var feederThread: Thread? = null
+
+        try {
+            val serverPem = TestCertGenerator.writeSelfSignedPem(
+                dir = dataDir,
+                prefix = "server",
+                commonName = "localhost",
+            )
+
+            val server = SnapcastServer(
+                ServerConfig(
+                    dataDir = dataDir.absolutePath,
+                    tcpStreamEnabled = false,
+                    controlPort = controlPort,
+                    controlBindAddresses = listOf(bindAddress),
+                    httpEnabled = false,
+                    httpsEnabled = true,
+                    httpsPort = httpsPort,
+                    httpsBindAddresses = listOf(bindAddress),
+                    ssl = ServerSslConfig(
+                        certificatePath = serverPem.certFile.absolutePath,
+                        certificateKeyPath = serverPem.keyFile.absolutePath,
+                    ),
+                    codec = "flac",
+                    bufferMs = 200,
+                    jniStreams = listOf(JniPcmStreamConfig(name = "WssFlacStream")),
+                ),
+            ).also { activeServers.add(it) }
+            server.start()
+
+            val client = SnapcastClient(
+                config = ClientConfig(
+                    uri = "wss://$bindAddress:$httpsPort",
+                    hostId = hostId,
+                    playerName = "file",
+                    playerParameter = "filename=${pcmOutputFile.absolutePath}",
+                    ssl = ClientSslConfig(
+                        serverCertificatePath = serverPem.certFile.absolutePath,
+                    ),
+                ),
+                listener = object : SnapcastClientListener {
+                    override fun onStateChanged(state: ClientState, message: String) {
+                        if (state == ClientState.PLAYING) playingLatch.countDown()
+                    }
+                },
+            ).also { activeClients.add(it) }
+            client.start()
+
+            assertTrue("WSS client did not enter PLAYING state", playingLatch.await(10, TimeUnit.SECONDS))
+            assertTrue(
+                "WSS client ($hostId) did not connect",
+                waitUntilClientConnected(bindAddress, controlPort, hostId),
+            )
+
+            feederThread = startDirectBufferFeeder(server, "WssFlacStream", stopFeeding)
+            assertTrue(
+                "WSS FLAC client did not decode non-zero PCM audio",
+                waitUntilNonZeroPcmDecoded(pcmOutputFile),
+            )
+        } finally {
+            stopFeeding.set(true)
+            feederThread?.join(2000)
+            dataDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun inProcessWssRejectsUntrustedServerCertificate() {
+        assertTrue("Expected SSL support for wss:// negative test", SnapcastNative.hasSsl())
+
+        val bindAddress = "127.0.0.1"
+        val (httpsPort, controlPort) = findFreePorts(bindAddress, 2)
+        val hostId = "smoke-wss-badcert-${UUID.randomUUID().toString().take(8)}"
+        val dataDir = File(context.cacheDir, "snapserver-$hostId").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val pcmOutputFile = File(dataDir, "decoded.pcm")
+        val errorLatch = CountDownLatch(1)
+        val lastError = AtomicReference("")
+        val reachedPlaying = AtomicBoolean(false)
+
+        try {
+            val serverPem = TestCertGenerator.writeSelfSignedPem(
+                dir = dataDir,
+                prefix = "server",
+                commonName = "localhost",
+            )
+            val untrustedCaPem = TestCertGenerator.writeSelfSignedPem(
+                dir = dataDir,
+                prefix = "other-ca",
+                commonName = "untrusted.local",
+            )
+
+            val server = SnapcastServer(
+                ServerConfig(
+                    dataDir = dataDir.absolutePath,
+                    tcpStreamEnabled = false,
+                    controlPort = controlPort,
+                    controlBindAddresses = listOf(bindAddress),
+                    httpEnabled = false,
+                    httpsEnabled = true,
+                    httpsPort = httpsPort,
+                    httpsBindAddresses = listOf(bindAddress),
+                    ssl = ServerSslConfig(
+                        certificatePath = serverPem.certFile.absolutePath,
+                        certificateKeyPath = serverPem.keyFile.absolutePath,
+                    ),
+                    codec = "pcm",
+                    bufferMs = 200,
+                    jniStreams = listOf(JniPcmStreamConfig(name = "WssRejectStream")),
+                ),
+            ).also { activeServers.add(it) }
+            server.start()
+
+            val client = SnapcastClient(
+                config = ClientConfig(
+                    uri = "wss://$bindAddress:$httpsPort",
+                    hostId = hostId,
+                    playerName = "file",
+                    playerParameter = "filename=${pcmOutputFile.absolutePath}",
+                    ssl = ClientSslConfig(
+                        serverCertificatePath = untrustedCaPem.certFile.absolutePath,
+                    ),
+                ),
+                listener = object : SnapcastClientListener {
+                    override fun onStateChanged(state: ClientState, message: String) {
+                        if (state == ClientState.PLAYING) reachedPlaying.set(true)
+                        if ((state == ClientState.DISCONNECTED || state == ClientState.ERROR) &&
+                            message.isNotBlank()
+                        ) {
+                            lastError.set(message)
+                            errorLatch.countDown()
+                        }
+                    }
+                },
+            ).also { activeClients.add(it) }
+            client.start()
+
+            assertTrue(
+                "Expected TLS verification error callback when server cert is untrusted",
+                errorLatch.await(10, TimeUnit.SECONDS),
+            )
+            assertFalse("Client unexpectedly reached PLAYING with untrusted certificate", reachedPlaying.get())
+            val msgLower = lastError.get().lowercase()
+            assertTrue(
+                "Expected certificate/SSL verification error, got '${lastError.get()}'",
+                msgLower.contains("cert") || msgLower.contains("ssl") || msgLower.contains("verify"),
+            )
+        } finally {
             dataDir.deleteRecursively()
         }
     }
