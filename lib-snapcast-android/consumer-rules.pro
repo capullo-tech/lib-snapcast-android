@@ -21,3 +21,10 @@
     void onStateChanged(int, java.lang.String);
     void onSyncStats(long, long, long, long, long, long, int, int, boolean);
 }
+
+-keep interface tech.capullo.lib_snapcast_android.SnapcastPcmTapListener {
+    void onPcm(byte[], int, int, int, int);
+}
+-keep class * implements tech.capullo.lib_snapcast_android.SnapcastPcmTapListener {
+    void onPcm(byte[], int, int, int, int);
+}

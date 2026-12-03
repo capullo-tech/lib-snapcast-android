@@ -536,6 +536,101 @@ class SnapcastSmokeTest {
         }
     }
 
+    @Test
+    fun inProcessClientPcmTapReceivesDecodedAudioAndDisarmsCleanly() {
+        val bindAddress = "127.0.0.1"
+        val (streamPort, controlPort) = findFreePorts(bindAddress, 2)
+        val hostId = "smoke-pcmtap-${UUID.randomUUID().toString().take(8)}"
+        val dataDir = File(context.cacheDir, "snapserver-$hostId").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val pcmOutputFile = File(dataDir, "decoded.pcm")
+        val playingLatch = CountDownLatch(1)
+        val nonZeroTapLatch = CountDownLatch(1)
+        val observedFormat = AtomicReference<Triple<Int, Int, Int>?>(null)
+        val tappedBytesAfterDisarm = java.util.concurrent.atomic.AtomicInteger(0)
+        val disarmed = AtomicBoolean(false)
+        val stopFeeding = AtomicBoolean(false)
+        var feederThread: Thread? = null
+
+        try {
+            val server = SnapcastServer(
+                ServerConfig(
+                    dataDir = dataDir.absolutePath,
+                    streamPort = streamPort,
+                    streamBindAddresses = listOf(bindAddress),
+                    controlPort = controlPort,
+                    controlBindAddresses = listOf(bindAddress),
+                    httpEnabled = false,
+                    codec = "pcm",
+                    bufferMs = 200,
+                    jniStreams = listOf(
+                        JniPcmStreamConfig(
+                            name = "TapStream",
+                            codec = "pcm",
+                            sampleFormat = "48000:16:2",
+                            idleThresholdMs = 2000,
+                        ),
+                    ),
+                ),
+            ).also { activeServers.add(it) }
+            server.start()
+
+            val client = SnapcastClient(
+                config = ClientConfig(
+                    uri = "tcp://$bindAddress:$streamPort",
+                    hostId = hostId,
+                    playerName = "file",
+                    playerParameter = "filename=${pcmOutputFile.absolutePath}",
+                    sampleFormat = "48000:16:2",
+                ),
+                listener = object : SnapcastClientListener {
+                    override fun onStateChanged(state: ClientState, message: String) {
+                        if (state == ClientState.PLAYING) playingLatch.countDown()
+                    }
+                },
+            ).also { activeClients.add(it) }
+            client.start()
+
+            assertTrue("Client did not reach PLAYING", playingLatch.await(10, TimeUnit.SECONDS))
+            feederThread = startDirectBufferFeeder(server, "TapStream", stopFeeding)
+
+            // Arm the PCM tap dynamically while already playing (zero restart).
+            client.setPcmTapListener { pcm, length, sampleRate, bits, channels ->
+                if (disarmed.get()) {
+                    tappedBytesAfterDisarm.addAndGet(length)
+                    return@setPcmTapListener
+                }
+                observedFormat.compareAndSet(null, Triple(sampleRate, bits, channels))
+                for (i in 0 until length) {
+                    if (pcm[i].toInt() != 0) {
+                        nonZeroTapLatch.countDown()
+                        break
+                    }
+                }
+            }
+
+            assertTrue(
+                "PCM tap did not receive non-zero decoded audio",
+                nonZeroTapLatch.await(10, TimeUnit.SECONDS),
+            )
+            assertEquals(Triple(48000, 16, 2), observedFormat.get())
+
+            // Disarm and confirm callbacks stop cleanly.
+            client.setPcmTapListener(null)
+            Thread.sleep(150)
+            disarmed.set(true)
+            tappedBytesAfterDisarm.set(0)
+            Thread.sleep(300)
+            assertEquals(0, tappedBytesAfterDisarm.get())
+        } finally {
+            stopFeeding.set(true)
+            feederThread?.join(2000)
+            dataDir.deleteRecursively()
+        }
+    }
+
     private fun startDirectBufferFeeder(
         server: SnapcastServer,
         streamName: String,

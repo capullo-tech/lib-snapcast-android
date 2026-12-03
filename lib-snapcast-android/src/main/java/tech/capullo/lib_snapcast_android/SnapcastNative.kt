@@ -126,6 +126,7 @@ object SnapcastNative {
         jniStreamSampleFormats: Array<String>,
         jniStreamChunkMs: IntArray,
         jniStreamRingBufferMs: IntArray,
+        jniStreamIdleThresholdMs: IntArray,
         jniStreamControlCallbacks: Array<Any?>,
     ): Long = nativeStartServer(
         dataDir,
@@ -161,6 +162,7 @@ object SnapcastNative {
         jniStreamSampleFormats,
         jniStreamChunkMs,
         jniStreamRingBufferMs,
+        jniStreamIdleThresholdMs,
         jniStreamControlCallbacks,
     )
 
@@ -232,6 +234,9 @@ object SnapcastNative {
 
     internal fun setChannelMode(handle: Long, mode: Int) = nativeSetChannelMode(handle, mode)
 
+    internal fun setPcmTapListener(handle: Long, listener: SnapcastPcmTapListener?) =
+        nativeSetPcmTapListener(handle, listener)
+
     // Note: Keep all external JNI methods private (never `internal`) so Kotlin never mangles
     // their JVM names with `$<module_name>`.
 
@@ -288,6 +293,7 @@ object SnapcastNative {
         jniStreamSampleFormats: Array<String>,
         jniStreamChunkMs: IntArray,
         jniStreamRingBufferMs: IntArray,
+        jniStreamIdleThresholdMs: IntArray,
         jniStreamControlCallbacks: Array<Any?>,
     ): Long
 
@@ -346,4 +352,7 @@ object SnapcastNative {
 
     @JvmStatic
     private external fun nativeSetChannelMode(handle: Long, mode: Int)
+
+    @JvmStatic
+    private external fun nativeSetPcmTapListener(handle: Long, listener: Any?)
 }

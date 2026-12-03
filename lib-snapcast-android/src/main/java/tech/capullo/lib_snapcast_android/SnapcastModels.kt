@@ -116,12 +116,14 @@ data class JniPcmStreamConfig(
     val sampleFormat: String = "",
     val chunkMs: Int = 0,
     val ringBufferMs: Int = 1000,
+    val idleThresholdMs: Int = 100,
     val controlCallback: StreamControlCallback? = null,
 ) {
     init {
         require(name.isNotBlank()) { "JNI stream name must not be blank" }
         require(chunkMs >= 0) { "chunkMs must be >= 0 (0 = server default)" }
         require(ringBufferMs >= 0) { "ringBufferMs must be >= 0" }
+        require(idleThresholdMs >= 0) { "idleThresholdMs must be >= 0" }
     }
 }
 
@@ -262,4 +264,12 @@ data class ClientConfig(
 interface SnapcastClientListener {
     fun onStateChanged(state: ClientState, message: String) {}
     fun onSyncStats(stats: SyncStats) {}
+}
+
+/**
+ * Callback receiving pre-volume, time-synchronized PCM tapped wait-free from [SnapcastClient]'s
+ * playback stream on a non-real-time worker thread (for example, room-mic calibration reference).
+ */
+fun interface SnapcastPcmTapListener {
+    fun onPcm(pcm: ByteArray, length: Int, sampleRate: Int, bits: Int, channels: Int)
 }

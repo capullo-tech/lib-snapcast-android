@@ -69,6 +69,7 @@ class SnapcastServer(val config: ServerConfig) : AutoCloseable {
                 jniStreamSampleFormats = jniStreams.map { it.sampleFormat }.toTypedArray(),
                 jniStreamChunkMs = jniStreams.map { it.chunkMs }.toIntArray(),
                 jniStreamRingBufferMs = jniStreams.map { it.ringBufferMs }.toIntArray(),
+                jniStreamIdleThresholdMs = jniStreams.map { it.idleThresholdMs }.toIntArray(),
                 jniStreamControlCallbacks = jniStreams.map { it.controlCallback as Any? }.toTypedArray(),
             )
             check(handle != 0L) { "Failed to start SnapcastServer" }

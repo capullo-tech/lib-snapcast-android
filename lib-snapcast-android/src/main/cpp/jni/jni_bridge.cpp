@@ -105,6 +105,8 @@ struct ClientCallbackState
     jobject listener_ref{nullptr};
     jmethodID on_state_mid{nullptr};
     jmethodID on_stats_mid{nullptr};
+    jobject tap_listener_ref{nullptr};
+    jmethodID on_pcm_mid{nullptr};
 };
 
 struct ClientHandle
@@ -178,20 +180,65 @@ struct ClientHandle
         env->DeleteLocalRef(local_ref);
     }
 
+    void notifyPcmTap(const uint8_t* data, size_t bytes, const SampleFormat& format) const
+    {
+        if (data == nullptr || bytes == 0)
+            return;
+
+        JniEnvScope env;
+        if (!env)
+            return;
+
+        jobject local_ref = nullptr;
+        jmethodID mid = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(cb_state->mutex);
+            if (cb_state->stopped || cb_state->tap_listener_ref == nullptr || cb_state->on_pcm_mid == nullptr)
+                return;
+            local_ref = env->NewLocalRef(cb_state->tap_listener_ref);
+            mid = cb_state->on_pcm_mid;
+        }
+        if (local_ref == nullptr)
+            return;
+
+        const jsize jlen = static_cast<jsize>(bytes);
+        jbyteArray jbuf = env->NewByteArray(jlen);
+        if (jbuf != nullptr)
+        {
+            env->SetByteArrayRegion(jbuf, 0, jlen, reinterpret_cast<const jbyte*>(data));
+            env->CallVoidMethod(local_ref, mid, jbuf, jlen,
+                                static_cast<jint>(format.rate()),
+                                static_cast<jint>(format.bits()),
+                                static_cast<jint>(format.channels()));
+            env.checkAndClearException("ClientHandle::notifyPcmTap");
+            env->DeleteLocalRef(jbuf);
+        }
+        env->DeleteLocalRef(local_ref);
+    }
+
     void shutdownCallbacks()
     {
         jobject ref_to_delete = nullptr;
+        jobject tap_ref_to_delete = nullptr;
         {
             std::lock_guard<std::mutex> lock(cb_state->mutex);
             cb_state->stopped = true;
             ref_to_delete = cb_state->listener_ref;
             cb_state->listener_ref = nullptr;
+            tap_ref_to_delete = cb_state->tap_listener_ref;
+            cb_state->tap_listener_ref = nullptr;
+            cb_state->on_pcm_mid = nullptr;
         }
-        if (ref_to_delete != nullptr)
+        if (ref_to_delete != nullptr || tap_ref_to_delete != nullptr)
         {
             JniEnvScope env;
             if (env)
-                env->DeleteGlobalRef(ref_to_delete);
+            {
+                if (ref_to_delete != nullptr)
+                    env->DeleteGlobalRef(ref_to_delete);
+                if (tap_ref_to_delete != nullptr)
+                    env->DeleteGlobalRef(tap_ref_to_delete);
+            }
         }
     }
 };
@@ -301,7 +348,8 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeStartServer(
     jboolean sendToMuted, jint initialVolume, jint threads, jboolean clearMutedOnStart,
     jobjectArray jSourceUris,
     jobjectArray jJniStreamNames, jobjectArray jJniStreamCodecs, jobjectArray jJniStreamSampleFormats,
-    jintArray jJniStreamChunkMs, jintArray jJniStreamRingBufferMs, jobjectArray jJniStreamControlCallbacks)
+    jintArray jJniStreamChunkMs, jintArray jJniStreamRingBufferMs, jintArray jJniStreamIdleThresholdMs,
+    jobjectArray jJniStreamControlCallbacks)
 {
     try
     {
@@ -415,6 +463,14 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeStartServer(
             if (len > 0)
                 env->GetIntArrayRegion(jJniStreamRingBufferMs, 0, len, jniRings.data());
         }
+        std::vector<jint> jniIdleThresholds;
+        if (jJniStreamIdleThresholdMs != nullptr)
+        {
+            jsize len = env->GetArrayLength(jJniStreamIdleThresholdMs);
+            jniIdleThresholds.resize(static_cast<size_t>(len));
+            if (len > 0)
+                env->GetIntArrayRegion(jJniStreamIdleThresholdMs, 0, len, jniIdleThresholds.data());
+        }
 
         for (size_t i = 0; i < jniNames.size(); ++i)
         {
@@ -430,6 +486,9 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeStartServer(
             const size_t stRingMs = (i < jniRings.size() && jniRings[i] > 0)
                 ? static_cast<size_t>(jniRings[i])
                 : 1000;
+            const int stIdleMs = (i < jniIdleThresholds.size() && jniIdleThresholds[i] > 0)
+                ? static_cast<int>(jniIdleThresholds[i])
+                : 100;
 
             StreamUri uri;
             uri.scheme = "jni";
@@ -438,7 +497,9 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeStartServer(
             uri.query[streamreader::kUriCodec] = stCodec;
             uri.query[streamreader::kUriSampleFormat] = stFmt;
             uri.query[streamreader::kUriChunkMs] = std::to_string(stChunkMs);
-            uri.uri = "jni:///" + name + "?name=" + name + "&codec=" + stCodec + "&sampleformat=" + stFmt + "&chunk_ms=" + std::to_string(stChunkMs);
+            uri.query["idle_threshold"] = std::to_string(stIdleMs);
+            uri.uri = "jni:///" + name + "?name=" + name + "&codec=" + stCodec + "&sampleformat=" + stFmt +
+                      "&chunk_ms=" + std::to_string(stChunkMs) + "&idle_threshold=" + std::to_string(stIdleMs);
 
             auto jniStream = std::make_shared<JniPcmStream>(
                 handle->server->asPcmListener(), handle->io_context, settings, uri,
@@ -815,6 +876,68 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeSetChannelMode(JNI
     auto* handle = handleToPtr<ClientHandle>(handlePtr);
     if (handle->controller)
         handle->controller->setChannelMode(static_cast<int>(mode));
+}
+
+JNIEXPORT void JNICALL
+Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeSetPcmTapListener(JNIEnv* env, jclass /*clazz*/, jlong handlePtr, jobject jTapListener)
+{
+    if (handlePtr == 0)
+        return;
+
+    auto* handle = handleToPtr<ClientHandle>(handlePtr);
+    if (!handle->controller)
+        return;
+
+    jobject new_ref = nullptr;
+    jmethodID new_mid = nullptr;
+    if (jTapListener != nullptr)
+    {
+        jclass cls = env->GetObjectClass(jTapListener);
+        new_mid = env->GetMethodID(cls, "onPcm", "([BIIII)V");
+        env->DeleteLocalRef(cls);
+        if (env->ExceptionCheck() || new_mid == nullptr)
+        {
+            env->ExceptionClear();
+            throwJavaException(env, "java/lang/IllegalArgumentException",
+                               "SnapcastPcmTapListener is missing onPcm([BIIII)V");
+            return;
+        }
+        new_ref = env->NewGlobalRef(jTapListener);
+    }
+
+    jobject old_ref = nullptr;
+    bool stopped = false;
+    {
+        std::lock_guard<std::mutex> lock(handle->cb_state->mutex);
+        stopped = handle->cb_state->stopped;
+        if (!stopped)
+        {
+            old_ref = handle->cb_state->tap_listener_ref;
+            handle->cb_state->tap_listener_ref = new_ref;
+            handle->cb_state->on_pcm_mid = new_mid;
+        }
+    }
+
+    if (stopped)
+    {
+        if (new_ref != nullptr)
+            env->DeleteGlobalRef(new_ref);
+        return;
+    }
+
+    if (old_ref != nullptr)
+        env->DeleteGlobalRef(old_ref);
+
+    if (new_ref != nullptr)
+    {
+        handle->controller->setPcmTapCallback([handle](const uint8_t* data, size_t bytes, const SampleFormat& format) {
+            handle->notifyPcmTap(data, bytes, format);
+        });
+    }
+    else
+    {
+        handle->controller->setPcmTapCallback(nullptr);
+    }
 }
 
 } // extern "C"
