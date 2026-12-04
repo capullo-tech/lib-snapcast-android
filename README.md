@@ -8,7 +8,7 @@ In-process Android & JVM library wrapping [Snapcast](https://github.com/badaix/s
 - **Zero-copy PCM streaming (`JniPcmStream`)**: Feed PCM frames directly from a `ByteBuffer.allocateDirect(...)` into Snapserver's encoder without FIFOs or pipes.
 - **In-process JSON-RPC stream control (`JniStreamControl`)**: Handle `Plugin.Stream.*` requests/notifications via `StreamControlCallback` without spawning external control scripts.
 - **Transport & codec support**: `tcp://`, `ws://`, and `wss://` (OpenSSL), plus PCM, FLAC, Opus, and Ogg/Vorbis decoding.
-- **Live channel routing & 1 Hz telemetry**: Switch Oboe stereo/left/right channels at runtime via `SnapcastClient.setChannelMode()` and observe lock-free 1 Hz `SyncStats`.
+- **Live channel routing, PCM tapping & telemetry**: Switch Oboe stereo/left/right channels at runtime via `SnapcastClient.setChannelMode()`, tap pre-volume decoded PCM wait-free via `SnapcastClient.setPcmTapListener()`, and observe lock-free 1 Hz `SyncStats` plus bidirectional `onTimeSynced()` completion.
 
 ## Installation
 
@@ -32,7 +32,7 @@ Add the dependency:
 
 ```kotlin
 dependencies {
-    implementation("tech.capullo:lib-snapcast-android:0.34.0")
+    implementation("tech.capullo:lib-snapcast-android:0.35.0")
 }
 ```
 
@@ -44,7 +44,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.github.capullo-tech:lib-snapcast-android:main-SNAPSHOT")
+    implementation("com.github.capullo-tech:lib-snapcast-android:v0.35.0")
 }
 ```
 
@@ -73,6 +73,10 @@ val client = SnapcastClient(
         override fun onSyncStats(stats: SyncStats) {
             // 1 Hz lock-free sync metrics: stats.medianMs, stats.timeDiffMs, stats.dacLatencyMs
         }
+
+        override fun onTimeSynced(diffToServerMs: Double) {
+            // Initial quick time-sync round completed (bidirectional link proven)
+        }
     },
 )
 
@@ -80,6 +84,11 @@ client.start() // Non-blocking
 
 // Switch output routing live without restarting playback:
 client.setChannelMode(ChannelMode.LEFT)
+
+// Optional: tap pre-volume decoded PCM wait-free (e.g. for room-mic calibration):
+client.setPcmTapListener { pcm, length, sampleRate, bits, channels ->
+    // Consumed on a non-real-time worker thread; pass null to disarm.
+}
 
 // Clean shutdown:
 client.stop()
@@ -114,6 +123,7 @@ val serverConfig = SnapcastAndroid.createServerConfig(
         JniPcmStreamConfig(
             name = "AppAudio",
             sampleFormat = "48000:16:2",
+            idleThresholdMs = 10_000,
             controlCallback = controlCallback,
         ),
     ),
