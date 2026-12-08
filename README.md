@@ -8,7 +8,7 @@ In-process Android & JVM library wrapping [Snapcast](https://github.com/badaix/s
 - **Zero-copy PCM streaming (`JniPcmStream`)**: Feed PCM frames directly from a `ByteBuffer.allocateDirect(...)` into Snapserver's encoder without FIFOs or pipes.
 - **In-process JSON-RPC stream control (`JniStreamControl`)**: Handle `Plugin.Stream.*` requests/notifications via `StreamControlCallback` without spawning external control scripts.
 - **Transport & codec support**: `tcp://`, `ws://`, and `wss://` (OpenSSL), plus PCM, FLAC, Opus, and Ogg/Vorbis decoding.
-- **Live channel routing, PCM tapping & telemetry**: Switch Oboe stereo/left/right channels at runtime via `SnapcastClient.setChannelMode()`, tap pre-volume decoded PCM wait-free via `SnapcastClient.setPcmTapListener()`, and observe lock-free 1 Hz `SyncStats` plus bidirectional `onTimeSynced()` completion.
+- **Live channel routing, PCM tapping & telemetry**: Switch Oboe stereo/left/right channels at runtime via `SnapcastClient.setChannelMode()`, tap pre-volume decoded PCM wait-free via `SnapcastClient.setPcmTapListener()`, and observe lock-free 1 Hz `SyncStats` plus bidirectional `onTimeSynced()` completion. On Android 8.0 and below (Oboe on OpenSL ES, no presentation timestamp) pass the route's output latency with `SnapcastClient.setOutputLatencyHint()`, or the client assumes a fixed 50 ms.
 
 ## Installation
 

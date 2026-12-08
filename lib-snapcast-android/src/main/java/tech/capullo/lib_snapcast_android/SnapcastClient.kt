@@ -29,6 +29,9 @@ class SnapcastClient(
     @Volatile
     private var pcmTapListener: SnapcastPcmTapListener? = null
 
+    @Volatile
+    private var outputLatencyHintMs: Int = -1
+
     val isRunning: Boolean
         get() = nativeHandle != 0L && !stopping
 
@@ -106,6 +109,7 @@ class SnapcastClient(
             check(handle != 0L) { "Failed to start SnapcastClient" }
             nativeHandle = handle
             pcmTapListener?.let { SnapcastNative.setPcmTapListener(handle, it) }
+            if (outputLatencyHintMs >= 0) SnapcastNative.setOutputLatencyHint(handle, outputLatencyHintMs)
         }
     }
 
@@ -136,6 +140,26 @@ class SnapcastClient(
             val h = nativeHandle
             if (h != 0L && !stopping) {
                 SnapcastNative.setChannelMode(h, mode.nativeValue)
+            }
+        }
+    }
+
+    /**
+     * Output latency of the current route after the platform mixer, in ms, or -1 for unknown.
+     *
+     * Only the Oboe player on OpenSL ES (Android 8.0 and below) reads it: it has no presentation
+     * timestamp, so without this it assumes a fixed 50 ms and plays late by the rest. A Bluetooth
+     * route adds its codec and link delay here (223 ms on an Android 6 phone on A2DP). The value
+     * is Android's per-stream output latency (the hidden `AudioManager.getOutputLatency`); set it
+     * again when the route changes. Kept across [start].
+     */
+    fun setOutputLatencyHint(latencyMs: Int) {
+        outputLatencyHintMs = if (latencyMs < 0) -1 else latencyMs
+        if (stopping) return
+        rwLock.read {
+            val h = nativeHandle
+            if (h != 0L && !stopping) {
+                SnapcastNative.setOutputLatencyHint(h, outputLatencyHintMs)
             }
         }
     }
