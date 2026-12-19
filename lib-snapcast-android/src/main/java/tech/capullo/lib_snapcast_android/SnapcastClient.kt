@@ -29,6 +29,12 @@ class SnapcastClient(
     @Volatile
     private var pcmTapListener: SnapcastPcmTapListener? = null
 
+    @Volatile
+    private var outputLatencyHintMs: Int = -1
+
+    @Volatile
+    private var clientStateJson: String? = null
+
     val isRunning: Boolean
         get() = nativeHandle != 0L && !stopping
 
@@ -106,6 +112,8 @@ class SnapcastClient(
             check(handle != 0L) { "Failed to start SnapcastClient" }
             nativeHandle = handle
             pcmTapListener?.let { SnapcastNative.setPcmTapListener(handle, it) }
+            if (outputLatencyHintMs >= 0) SnapcastNative.setOutputLatencyHint(handle, outputLatencyHintMs)
+            clientStateJson?.let { SnapcastNative.setClientState(handle, it) }
         }
     }
 
@@ -136,6 +144,48 @@ class SnapcastClient(
             val h = nativeHandle
             if (h != 0L && !stopping) {
                 SnapcastNative.setChannelMode(h, mode.nativeValue)
+            }
+        }
+    }
+
+    /**
+     * Output latency of the current route after the platform mixer, in ms, or -1 for unknown.
+     *
+     * Only the Oboe player on OpenSL ES (Android 8.0 and below) reads it: it has no presentation
+     * timestamp, so without this it assumes a fixed 50 ms and plays late by the rest. A Bluetooth
+     * route adds its codec and link delay here (223 ms on an Android 6 phone on A2DP). The value
+     * is Android's per-stream output latency (the hidden `AudioManager.getOutputLatency`); set it
+     * again when the route changes. Kept across [start].
+     */
+    fun setOutputLatencyHint(latencyMs: Int) {
+        outputLatencyHintMs = if (latencyMs < 0) -1 else latencyMs
+        if (stopping) return
+        rwLock.read {
+            val h = nativeHandle
+            if (h != 0L && !stopping) {
+                SnapcastNative.setOutputLatencyHint(h, outputLatencyHintMs)
+            }
+        }
+    }
+
+    /**
+     * Tells the server what this device is doing: [stateJson] is a JSON object, for example
+     * `{"outputVolume":0,"output":{"type":"speaker"}}`. The server keeps it for this client
+     * without reading it, shows it as `state` in the client's JSON (`Server.GetStatus`) and
+     * sends `Client.OnStateChanged` to its controllers. It is the device's own report: it sets
+     * no volume and changes nothing on the server but that field.
+     *
+     * Kept across [start] and sent again after every reconnect. A server that does not announce
+     * that it takes a state (an older snapserver) is sent none. A [stateJson] that is not a JSON
+     * object, or one over 2048 bytes, is dropped. `"{}"` reports nothing.
+     */
+    fun setClientState(stateJson: String) {
+        clientStateJson = stateJson
+        if (stopping) return
+        rwLock.read {
+            val h = nativeHandle
+            if (h != 0L && !stopping) {
+                SnapcastNative.setClientState(h, stateJson)
             }
         }
     }

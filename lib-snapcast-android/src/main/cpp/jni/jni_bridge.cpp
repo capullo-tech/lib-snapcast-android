@@ -908,6 +908,29 @@ Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeSetChannelMode(JNI
 }
 
 JNIEXPORT void JNICALL
+Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeSetOutputLatencyHint(JNIEnv* /*env*/, jclass /*clazz*/, jlong handlePtr, jint latencyMs)
+{
+    if (handlePtr == 0)
+        return;
+
+    auto* handle = handleToPtr<ClientHandle>(handlePtr);
+    if (handle->controller)
+        handle->controller->setOutputLatencyHint(static_cast<int>(latencyMs));
+}
+
+JNIEXPORT jboolean JNICALL
+Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeSetClientState(JNIEnv* env, jclass /*clazz*/, jlong handlePtr, jstring jStateJson)
+{
+    if (handlePtr == 0 || jStateJson == nullptr)
+        return JNI_FALSE;
+
+    auto* handle = handleToPtr<ClientHandle>(handlePtr);
+    if (!handle->controller)
+        return JNI_FALSE;
+    return handle->controller->setClientState(jstringToStdString(env, jStateJson)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
 Java_tech_capullo_lib_1snapcast_1android_SnapcastNative_nativeSetPcmTapListener(JNIEnv* env, jclass /*clazz*/, jlong handlePtr, jobject jTapListener)
 {
     if (handlePtr == 0)

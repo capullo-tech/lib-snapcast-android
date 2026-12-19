@@ -235,6 +235,10 @@ object SnapcastNative {
 
     internal fun setChannelMode(handle: Long, mode: Int) = nativeSetChannelMode(handle, mode)
 
+    internal fun setOutputLatencyHint(handle: Long, latencyMs: Int) = nativeSetOutputLatencyHint(handle, latencyMs)
+
+    internal fun setClientState(handle: Long, stateJson: String): Boolean = nativeSetClientState(handle, stateJson)
+
     internal fun setPcmTapListener(handle: Long, listener: SnapcastPcmTapListener?) =
         nativeSetPcmTapListener(handle, listener)
 
@@ -353,6 +357,12 @@ object SnapcastNative {
 
     @JvmStatic
     private external fun nativeSetChannelMode(handle: Long, mode: Int)
+
+    @JvmStatic
+    private external fun nativeSetOutputLatencyHint(handle: Long, latencyMs: Int)
+
+    @JvmStatic
+    private external fun nativeSetClientState(handle: Long, stateJson: String): Boolean
 
     @JvmStatic
     private external fun nativeSetPcmTapListener(handle: Long, listener: Any?)

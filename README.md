@@ -8,7 +8,8 @@ In-process Android & JVM library wrapping [Snapcast](https://github.com/badaix/s
 - **Zero-copy PCM streaming (`JniPcmStream`)**: Feed PCM frames directly from a `ByteBuffer.allocateDirect(...)` into Snapserver's encoder without FIFOs or pipes.
 - **In-process JSON-RPC stream control (`JniStreamControl`)**: Handle `Plugin.Stream.*` requests/notifications via `StreamControlCallback` without spawning external control scripts.
 - **Transport & codec support**: `tcp://`, `ws://`, and `wss://` (OpenSSL), plus PCM, FLAC, Opus, and Ogg/Vorbis decoding.
-- **Live channel routing, PCM tapping & telemetry**: Switch Oboe stereo/left/right channels at runtime via `SnapcastClient.setChannelMode()`, tap pre-volume decoded PCM wait-free via `SnapcastClient.setPcmTapListener()`, and observe lock-free 1 Hz `SyncStats` plus bidirectional `onTimeSynced()` completion.
+- **Live channel routing, PCM tapping & telemetry**: Switch Oboe stereo/left/right channels at runtime via `SnapcastClient.setChannelMode()`, tap pre-volume decoded PCM wait-free via `SnapcastClient.setPcmTapListener()`, and observe lock-free 1 Hz `SyncStats` plus bidirectional `onTimeSynced()` completion. On Android 8.0 and below (Oboe on OpenSL ES, no presentation timestamp) pass the route's output latency with `SnapcastClient.setOutputLatencyHint()`, or the client assumes a fixed 50 ms.
+- **Client state and server-set channel**: `SnapcastClient.setClientState()` reports a JSON object about the device (its output volume, its route) that the server shows per client in `Server.GetStatus` and announces with `Client.OnStateChanged`. A controller sets a client's channel with the JSON-RPC request `Client.SetChannel` (`stereo`, `left`, `right`, or empty for none); the client applies it by itself.
 
 ## Installation
 
@@ -32,7 +33,7 @@ Add the dependency:
 
 ```kotlin
 dependencies {
-    implementation("tech.capullo:lib-snapcast-android:0.35.0")
+    implementation("tech.capullo:lib-snapcast-android:0.36.0")
 }
 ```
 
@@ -44,7 +45,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.github.capullo-tech:lib-snapcast-android:v0.35.0")
+    implementation("com.github.capullo-tech:lib-snapcast-android:v0.36.0")
 }
 ```
 
@@ -84,6 +85,10 @@ client.start() // Non-blocking
 
 // Switch output routing live without restarting playback:
 client.setChannelMode(ChannelMode.LEFT)
+
+// Report what this device is doing; the server shows it per client in Server.GetStatus.
+// Kept across start() and sent again after every reconnect:
+client.setClientState("""{"outputVolume":0,"output":{"type":"speaker"}}""")
 
 // Optional: tap pre-volume decoded PCM wait-free (e.g. for room-mic calibration):
 client.setPcmTapListener { pcm, length, sampleRate, bits, channels ->
