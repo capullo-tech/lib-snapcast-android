@@ -537,6 +537,98 @@ class SnapcastSmokeTest {
     }
 
     @Test
+    fun clientStateReachesServerStatusAndServerSetsChannel() {
+        val bindAddress = "127.0.0.1"
+        val (streamPort, controlPort) = findFreePorts(bindAddress, 2)
+        val hostId = "smoke-state-${UUID.randomUUID().toString().take(8)}"
+        val dataDir = File(context.cacheDir, "snapserver-$hostId").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val playingLatch = CountDownLatch(1)
+
+        try {
+            val server = SnapcastServer(
+                ServerConfig(
+                    dataDir = dataDir.absolutePath,
+                    streamPort = streamPort,
+                    streamBindAddresses = listOf(bindAddress),
+                    controlPort = controlPort,
+                    controlBindAddresses = listOf(bindAddress),
+                    httpEnabled = false,
+                    codec = "pcm",
+                    bufferMs = 200,
+                    jniStreams = listOf(JniPcmStreamConfig(name = "StateStream")),
+                ),
+            ).also { activeServers.add(it) }
+            server.start()
+
+            val clientConfig = SnapcastAndroid.createClientConfig(
+                context = context,
+                uri = "tcp://$bindAddress:$streamPort",
+                hostId = hostId,
+                channelMode = ChannelMode.STEREO,
+            ).copy(playerName = "oboe")
+
+            val client = SnapcastClient(
+                config = clientConfig,
+                listener = object : SnapcastClientListener {
+                    override fun onStateChanged(state: ClientState, message: String) {
+                        if (state == ClientState.PLAYING) playingLatch.countDown()
+                    }
+                },
+            ).also { activeClients.add(it) }
+
+            // Set before the start: kept, and sent once the server has answered the Hello.
+            client.setClientState("""{"outputVolume":0,"output":{"type":"speaker"}}""")
+            client.start()
+
+            assertTrue("Client did not reach PLAYING", playingLatch.await(10, TimeUnit.SECONDS))
+            assertTrue(
+                "The state set before start() is not in Server.GetStatus",
+                waitUntilClient(bindAddress, controlPort, hostId) {
+                    it.optJSONObject("state")?.optInt("outputVolume", -1) == 0
+                },
+            )
+
+            client.setClientState("""{"outputVolume":40,"output":{"type":"bluetooth","name":"Speaker"}}""")
+            assertTrue(
+                "The state set while connected is not in Server.GetStatus",
+                waitUntilClient(bindAddress, controlPort, hostId) {
+                    val state = it.optJSONObject("state")
+                    state != null && state.optInt("outputVolume", -1) == 40 && state.optJSONObject("output")?.optString("name") == "Speaker"
+                },
+            )
+
+            // Not a JSON object: dropped, and the last state stays.
+            client.setClientState("[1]")
+            Thread.sleep(500)
+            val afterBad = findClient(queryServerStatus(bindAddress, controlPort), hostId)
+            assertNotNull(afterBad)
+            assertEquals(40, afterBad!!.getJSONObject("state").getInt("outputVolume"))
+            // A report sets no volume: the server's default stands.
+            assertEquals(100, afterBad.getJSONObject("config").getJSONObject("volume").getInt("percent"))
+            assertFalse(afterBad.getJSONObject("config").has("channel"))
+
+            val reply = controlRequest(
+                bindAddress,
+                controlPort,
+                """{"id":7,"jsonrpc":"2.0","method":"Client.SetChannel","params":{"id":"$hostId","channel":"right"}}""",
+            )
+            assertEquals("right", reply.getJSONObject("result").getString("channel"))
+            assertTrue(
+                "The channel a controller set is not in Server.GetStatus",
+                waitUntilClient(bindAddress, controlPort, hostId) {
+                    it.getJSONObject("config").optString("channel") == "right" && it.optBoolean("connected")
+                },
+            )
+            assertTrue("Client stopped after the server set its channel", client.isRunning)
+        } finally {
+            dataDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun inProcessClientPcmTapReceivesDecodedAudioAndDisarmsCleanly() {
         val bindAddress = "127.0.0.1"
         val (streamPort, controlPort) = findFreePorts(bindAddress, 2)
@@ -722,18 +814,57 @@ class SnapcastSmokeTest {
         return false
     }
 
-    private fun queryServerStatus(bindAddress: String, controlPort: Int): JSONObject {
+    private fun queryServerStatus(bindAddress: String, controlPort: Int): JSONObject =
+        controlRequest(bindAddress, controlPort, """{"id":1,"jsonrpc":"2.0","method":"Server.GetStatus"}""")
+
+    /** Sends one JSON-RPC request on a new control connection and returns its response. */
+    private fun controlRequest(bindAddress: String, controlPort: Int, request: String): JSONObject {
         Socket().use { socket ->
             socket.soTimeout = 2000
             socket.connect(InetSocketAddress(InetAddress.getByName(bindAddress), controlPort), 2000)
             val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-            writer.write("""{"id":1,"jsonrpc":"2.0","method":"Server.GetStatus"}""")
+            writer.write(request)
             writer.newLine()
             writer.flush()
-            val line = reader.readLine() ?: throw IllegalStateException("Empty JSON-RPC response")
-            return JSONObject(line)
+            // A notification to every controller can come before the response: skip those.
+            while (true) {
+                val line = reader.readLine() ?: throw IllegalStateException("Empty JSON-RPC response")
+                val json = JSONObject(line)
+                if (json.has("id")) return json
+            }
         }
+    }
+
+    private fun findClient(status: JSONObject, hostId: String): JSONObject? {
+        val groups = status.optJSONObject("result")?.optJSONObject("server")?.optJSONArray("groups") ?: return null
+        for (i in 0 until groups.length()) {
+            val clients = groups.getJSONObject(i).optJSONArray("clients") ?: continue
+            for (j in 0 until clients.length()) {
+                val client = clients.getJSONObject(j)
+                if (client.optString("id") == hostId) return client
+            }
+        }
+        return null
+    }
+
+    private fun waitUntilClient(
+        bindAddress: String,
+        controlPort: Int,
+        hostId: String,
+        condition: (JSONObject) -> Boolean,
+    ): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (System.nanoTime() < deadline) {
+            try {
+                val client = findClient(queryServerStatus(bindAddress, controlPort), hostId)
+                if (client != null && condition(client)) return true
+            } catch (_: Exception) {
+                // Retry until ready
+            }
+            Thread.sleep(150)
+        }
+        return false
     }
 
     private fun findFreePorts(bindAddress: String, count: Int): List<Int> {
