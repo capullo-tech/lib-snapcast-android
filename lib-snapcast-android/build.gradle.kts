@@ -97,7 +97,7 @@ publishing {
         register<MavenPublication>("release") {
             groupId = "tech.capullo"
             artifactId = "lib-snapcast-android"
-            version = "0.36.0"
+            version = "0.37.0"
 
             afterEvaluate {
                 from(components["release"])

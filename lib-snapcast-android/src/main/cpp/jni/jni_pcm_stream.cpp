@@ -15,6 +15,7 @@ using namespace std::chrono_literals;
 
 static constexpr auto LOG_TAG = "JniPcmStream";
 static constexpr auto kPollInterval = 5ms;
+static constexpr auto kIdlePollInterval = 20ms;
 
 JniPcmStream::JniPcmStream(streamreader::PcmStream::Listener* pcmListener,
                            boost::asio::io_context& ioc,
@@ -29,7 +30,7 @@ JniPcmStream::JniPcmStream(streamreader::PcmStream::Listener* pcmListener,
 
     size_t effective_ring_ms = std::max<size_t>(ring_buffer_ms, 100);
     size_t frames_capacity = static_cast<size_t>(sampleFormat_.msRate() * static_cast<double>(effective_ring_ms));
-    size_t bytes_capacity = std::max<size_t>(frames_capacity * sampleFormat_.frameSize(), chunk_->payloadSize * 8);
+    size_t bytes_capacity = std::max<size_t>(frames_capacity * sampleFormat_.frameSize(), chunk_->payloadSize * 4);
     ring_.resize(bytes_capacity);
 
     LOG(INFO, LOG_TAG) << "JniPcmStream \"" << name_ << "\" format=" << sampleFormat_.toString()
@@ -140,14 +141,15 @@ void JniPcmStream::onTick()
 
     if (!popChunk(chunk_->payload, chunk_->payloadSize))
     {
-        underrun_elapsed_ += kPollInterval;
+        const auto poll = (state_ == streamreader::ReaderState::kIdle) ? kIdlePollInterval : kPollInterval;
+        underrun_elapsed_ += poll;
         if (underrun_elapsed_ >= idle_threshold_)
         {
             setState(streamreader::ReaderState::kIdle);
             underrun_elapsed_ = idle_threshold_;
             first_ = true;
         }
-        scheduleTick(kPollInterval);
+        scheduleTick(poll);
         return;
     }
 
